@@ -1,5 +1,6 @@
 import express from 'express';
 import type { Request, Response, NextFunction } from 'express';
+import crypto from 'crypto';
 import path from 'path';
 import fs from 'fs';
 import dotenv from 'dotenv';
@@ -9,6 +10,7 @@ import {
   isValidAdminStatusTransition,
   isValidDbUserRole,
   isValidDeveloperStatusTransition,
+  isValidEmail,
   isValidMobile,
   normalizeMobileDigits,
 } from './src/lib/validation.ts';
@@ -249,6 +251,238 @@ export function createApiApp() {
     res.json({ profile: req.authUser });
   });
 
+  function matchesMobileDigits(storedMobile: string, inputDigits: string): boolean {
+    const storedDigits = normalizeMobileDigits(storedMobile);
+    if (!storedDigits || !inputDigits) return false;
+    if (storedDigits === inputDigits) return true;
+    if (inputDigits.length >= 10 && storedDigits.length >= 10) {
+      return storedDigits.slice(-10) === inputDigits.slice(-10);
+    }
+    return false;
+  }
+
+  // First-time Admin provisioning status check (no PII or secrets exposed)
+  app.get('/api/auth/admin-setup-status', async (_req: Request, res: Response) => {
+    const adminClient = createServerAdminClient();
+    if (!adminClient) {
+      res.status(503).json({
+        adminConfigured: false,
+        needsFirstTimeSetup: false,
+        serviceRoleConfigured: false,
+        error: 'SUPABASE_SERVICE_ROLE_KEY is required on the server.',
+      });
+      return;
+    }
+
+    const { count, error } = await adminClient
+      .from('profiles')
+      .select('id', { count: 'exact', head: true })
+      .eq('role', 'ADMIN');
+
+    if (error) {
+      res.status(500).json({ error: 'Unable to verify Admin provisioning status.' });
+      return;
+    }
+
+    const adminCount = count ?? 0;
+    res.json({
+      adminConfigured: adminCount > 0,
+      needsFirstTimeSetup: adminCount === 0,
+      serviceRoleConfigured: true,
+    });
+  });
+
+  // Protected one-time first-Admin setup endpoint.
+  // Automatically locks permanently with 403 once any ADMIN exists in public.profiles.
+  app.post('/api/auth/first-time-admin-setup', async (req: Request, res: Response) => {
+    const adminClient = createServerAdminClient();
+    if (!adminClient) {
+      res.status(503).json({
+        error: 'Server-side provisioning requires SUPABASE_SERVICE_ROLE_KEY.',
+      });
+      return;
+    }
+
+    const expectedBootstrapSecret = (process.env.ADMIN_BOOTSTRAP_SECRET || '').trim();
+    if (expectedBootstrapSecret) {
+      const provided = String(req.headers['x-bootstrap-secret'] || '');
+      const a = Buffer.from(provided);
+      const b = Buffer.from(expectedBootstrapSecret);
+      if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) {
+        res.status(403).json({ error: 'Forbidden: Invalid provisioning secret.' });
+        return;
+      }
+    }
+
+    const { count, error: countErr } = await adminClient
+      .from('profiles')
+      .select('id', { count: 'exact', head: true })
+      .eq('role', 'ADMIN');
+
+    if (countErr) {
+      res.status(500).json({ error: 'Unable to check existing administrator records.' });
+      return;
+    }
+
+    if ((count ?? 0) > 0) {
+      res.status(403).json({
+        error:
+          'Forbidden: Initial Admin account is already configured. Subsequent role updates require an authenticated Admin.',
+      });
+      return;
+    }
+
+    const { email, mobile, password, fullName } = req.body as {
+      email?: string;
+      mobile?: string;
+      password?: string;
+      fullName?: string;
+    };
+
+    const normalizedEmail = typeof email === 'string' ? email.trim().toLowerCase() : '';
+    const trimmedMobile = typeof mobile === 'string' ? mobile.trim() : '';
+    const inputDigits = normalizeMobileDigits(trimmedMobile);
+    const trimmedName =
+      typeof fullName === 'string' && fullName.trim().length >= 2
+        ? fullName.trim()
+        : 'S0 BUILD Administrator';
+
+    if (!isValidEmail(normalizedEmail)) {
+      res.status(400).json({ error: 'Valid Admin email address is required.' });
+      return;
+    }
+    if (!isValidMobile(trimmedMobile) || inputDigits.length < 10) {
+      res.status(400).json({ error: 'Valid 10+ digit Admin mobile number is required.' });
+      return;
+    }
+    if (typeof password !== 'string' || password.length < 8) {
+      res.status(400).json({ error: 'Admin password must be at least 8 characters.' });
+      return;
+    }
+
+    // Check existing Supabase Auth user by email (prevents duplicate accounts)
+    const { data: userList, error: listErr } = await adminClient.auth.admin.listUsers({
+      page: 1,
+      perPage: 1000,
+    });
+    if (listErr) {
+      res.status(500).json({ error: `Unable to inspect Supabase Auth users: ${listErr.message}` });
+      return;
+    }
+
+    const existingAuthUser = userList.users.find(
+      (u) => (u.email || '').trim().toLowerCase() === normalizedEmail
+    );
+
+    let targetUserId = existingAuthUser?.id;
+
+    if (existingAuthUser) {
+      const { error: updAuthErr } = await adminClient.auth.admin.updateUserById(
+        existingAuthUser.id,
+        {
+          password,
+          email_confirm: true,
+          user_metadata: {
+            ...(existingAuthUser.user_metadata ?? {}),
+            full_name: trimmedName,
+            mobile_number: trimmedMobile,
+          },
+        }
+      );
+      if (updAuthErr) {
+        res.status(400).json({ error: `Failed to update existing Auth user: ${updAuthErr.message}` });
+        return;
+      }
+    } else {
+      const { data: createdAuth, error: createAuthErr } = await adminClient.auth.admin.createUser({
+        email: normalizedEmail,
+        password,
+        email_confirm: true,
+        user_metadata: {
+          full_name: trimmedName,
+          mobile_number: trimmedMobile,
+        },
+      });
+      if (createAuthErr || !createdAuth.user) {
+        res.status(400).json({
+          error: `Failed to create Admin Auth user: ${createAuthErr?.message || 'Unknown error'}`,
+        });
+        return;
+      }
+      targetUserId = createdAuth.user.id;
+    }
+
+    if (!targetUserId) {
+      res.status(500).json({ error: 'Unable to determine Admin user ID.' });
+      return;
+    }
+
+    const { data: adminProfile, error: profErr } = await adminClient
+      .from('profiles')
+      .upsert(
+        {
+          id: targetUserId,
+          full_name: trimmedName,
+          email: normalizedEmail,
+          mobile_number: trimmedMobile,
+          role: 'ADMIN',
+        },
+        { onConflict: 'id' }
+      )
+      .select('id, email, mobile_number, role')
+      .single();
+
+    if (profErr || !adminProfile) {
+      res.status(500).json({
+        error: `Failed to assign ADMIN role in profiles: ${profErr?.message || 'Unknown error'}`,
+      });
+      return;
+    }
+
+    res.status(201).json({
+      configured: true,
+      reusedExistingAuthUser: Boolean(existingAuthUser),
+      profile: adminProfile,
+    });
+  });
+
+  // Public registration mobile guard: prevents claiming an already-registered mobile number
+  app.post('/api/auth/validate-signup-mobile', async (req: Request, res: Response) => {
+    const { mobile } = req.body as { mobile?: string };
+    if (typeof mobile !== 'string' || !isValidMobile(mobile)) {
+      res.status(400).json({ error: 'Please enter a valid mobile number.' });
+      return;
+    }
+    const inputDigits = normalizeMobileDigits(mobile);
+    const adminClient = createServerAdminClient();
+    if (!adminClient) {
+      res.json({ available: true });
+      return;
+    }
+
+    const { data: candidates, error } = await adminClient
+      .from('profiles')
+      .select('id, mobile_number')
+      .neq('mobile_number', '');
+
+    if (error) {
+      res.json({ available: true });
+      return;
+    }
+
+    const conflict = (candidates ?? []).some((row) =>
+      matchesMobileDigits(String(row.mobile_number || ''), inputDigits)
+    );
+    if (conflict) {
+      res.status(409).json({
+        error: 'An account with this mobile number already exists. Please sign in instead.',
+      });
+      return;
+    }
+
+    res.json({ available: true });
+  });
+
   // Mobile number + password login (resolves registered mobile server-side via admin client
   // without exposing user emails or bypassing Supabase Auth verification)
   app.post('/api/auth/login-with-mobile', async (req: Request, res: Response) => {
@@ -291,15 +525,17 @@ export function createApiApp() {
         return;
       }
 
-      const matches = (candidates ?? []).filter((row) => {
-        const storedDigits = normalizeMobileDigits(String(row.mobile_number || ''));
-        if (!storedDigits) return false;
-        if (storedDigits === inputDigits) return true;
-        if (inputDigits.length >= 10 && storedDigits.length >= 10) {
-          return storedDigits.slice(-10) === inputDigits.slice(-10);
-        }
-        return false;
-      });
+      const matches = (candidates ?? []).filter((row) =>
+        matchesMobileDigits(String(row.mobile_number || ''), inputDigits)
+      );
+
+      if (matches.length > 1) {
+        res.status(409).json({
+          error:
+            'Multiple accounts share this mobile number. Please sign in with your email address.',
+        });
+        return;
+      }
 
       if (matches.length === 1) {
         const matched = matches[0] as AuthenticatedProfile;

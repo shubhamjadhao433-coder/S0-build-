@@ -219,6 +219,19 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }): Promise<{ requiresEmailConfirmation: boolean }> => {
     const client = requireSupabaseClient();
 
+    const mobileCheckRes = await fetch('/api/auth/validate-signup-mobile', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ mobile: input.mobile.trim() }),
+    }).catch(() => null);
+
+    if (mobileCheckRes && !mobileCheckRes.ok) {
+      const checkBody = (await mobileCheckRes.json().catch(() => ({}))) as { error?: string };
+      throw new Error(
+        checkBody.error || 'This mobile number is already registered. Please sign in instead.'
+      );
+    }
+
     // Never accept or transmit a role from client signup; DB trigger assigns 'CUSTOMER'
     const { data, error } = await client.auth.signUp({
       email: input.email.trim(),

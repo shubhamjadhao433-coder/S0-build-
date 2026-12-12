@@ -248,6 +248,34 @@ test('server API: /api/health responds 200 and all protected customer/developer/
     });
     assert.equal(badMobileRes.status, 400);
 
+    const adminSetupStatusRes = await fetch(`${baseUrl}/api/auth/admin-setup-status`);
+    assert.ok(adminSetupStatusRes.status === 200 || adminSetupStatusRes.status === 503);
+
+    const badSignupMobileRes = await fetch(`${baseUrl}/api/auth/validate-signup-mobile`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ mobile: '12' }),
+    });
+    assert.equal(badSignupMobileRes.status, 400);
+
+    const validSignupMobileRes = await fetch(`${baseUrl}/api/auth/validate-signup-mobile`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ mobile: '+91 99999 00001' }),
+    });
+    assert.equal(validSignupMobileRes.status, 200);
+
+    const badFirstSetupRes = await fetch(`${baseUrl}/api/auth/first-time-admin-setup`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: 'bad', mobile: '12', password: 'short' }),
+    });
+    assert.ok(
+      badFirstSetupRes.status === 400 ||
+        badFirstSetupRes.status === 403 ||
+        badFirstSetupRes.status === 503
+    );
+
     const forgedRoutes: { method: string; path: string }[] = [
       { method: 'GET', path: '/api/admin/overview' },
       { method: 'GET', path: '/api/developer/workspace' },
@@ -268,6 +296,43 @@ test('server API: /api/health responds 200 and all protected customer/developer/
     await new Promise<void>((resolve, reject) => {
       server.close((err) => (err ? reject(err) : resolve()));
     });
+  }
+});
+
+test('security audit: no hardcoded admin passwords exist in source, server, scripts, or tests', () => {
+  const forbiddenTokens = [
+    ['Shubham', '@', '96'].join(''),
+    ['test', '@', '12345'].join(''),
+    ['Shubham', '@', '7'].join(''),
+  ];
+  const scanRoots = ['src', 'server.ts', 'scripts', 'tests'];
+  const collectFiles = (targetPath: string): string[] => {
+    if (!fs.existsSync(targetPath)) return [];
+    const stat = fs.statSync(targetPath);
+    if (stat.isFile()) return [targetPath];
+    const results: string[] = [];
+    for (const entry of fs.readdirSync(targetPath, { withFileTypes: true })) {
+      const full = path.join(targetPath, entry.name);
+      if (entry.isDirectory()) {
+        results.push(...collectFiles(full));
+      } else if (/\.(ts|tsx|js|jsx)$/.test(entry.name)) {
+        results.push(full);
+      }
+    }
+    return results;
+  };
+
+  for (const root of scanRoots) {
+    for (const filePath of collectFiles(path.join(ROOT_DIR, root))) {
+      const content = fs.readFileSync(filePath, 'utf8');
+      for (const token of forbiddenTokens) {
+        assert.equal(
+          content.includes(token),
+          false,
+          `Source file ${filePath} must never contain hardcoded credential strings`
+        );
+      }
+    }
   }
 });
 
