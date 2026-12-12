@@ -1,125 +1,258 @@
+<div align="center">
+
 # S0 BUILD
 
-**Your Vision. We Build.** — A custom software development platform for submitting project requirements, preparing and approving quotations, assigning developers, tracking build milestones, managing private reference files, and handling customer support.
+**Your Vision. We Build.**
+
+Custom software engineering platform for submitting project requirements, managing quotations, assigning developers, tracking delivery milestones, exchanging private files, and resolving customer support tickets.
+
+![React](https://img.shields.io/badge/React-19-149ECA?style=flat-square&logo=react&logoColor=white)
+![TypeScript](https://img.shields.io/badge/TypeScript-Strict-3178C6?style=flat-square&logo=typescript&logoColor=white)
+![Vite](https://img.shields.io/badge/Vite-SPA-646CFF?style=flat-square&logo=vite&logoColor=white)
+![Express](https://img.shields.io/badge/Express-API_Server-111827?style=flat-square&logo=express&logoColor=white)
+![Supabase](https://img.shields.io/badge/Supabase-Postgres_%2B_RLS_%2B_Auth-3ECF8E?style=flat-square&logo=supabase&logoColor=white)
+![Tailwind CSS](https://img.shields.io/badge/Tailwind_CSS-v4-06B6D4?style=flat-square&logo=tailwindcss&logoColor=white)
+
+</div>
+
+---
+
+## Table of Contents
+
+- [Overview](#overview)
+- [Role-Based Workspaces](#role-based-workspaces)
+- [Project Lifecycle](#project-lifecycle)
+- [Tech Stack](#tech-stack)
+- [Repository Structure](#repository-structure)
+- [Getting Started](#getting-started)
+- [Supabase Database & Storage Setup](#supabase-database--storage-setup)
+- [Admin Provisioning](#admin-provisioning)
+- [API Endpoints](#api-endpoints)
+- [Scripts & Testing](#scripts--testing)
+- [Security Architecture](#security-architecture)
+
+---
+
+## Overview
+
+S0 BUILD connects clients looking to build mobile apps, web platforms, SaaS products, and internal business tools with an engineering team through a unified workflow:
+
+1. **Customers** register, submit structured project briefs (including reference files), review quotations, approve scopes, communicate with the build team, track payments, and open support tickets.
+2. **Administrators** review incoming requests, manage team assignments, issue versioned quotations, log payments, update project stages, respond to support threads, and manage account roles/status.
+3. **Developers** access strictly their assigned projects, view requirements and reference assets, publish progress updates, upload deliverables, and advance active build stages.
+
+---
+
+## Role-Based Workspaces
+
+Role resolution is enforced authoritatively from PostgreSQL (`public.profiles.role`), Express middleware (`requireSupabaseAuth`, `requireRole`), and Supabase Row Level Security (RLS):
+
+| Role | Route | Capabilities |
+| --- | --- | --- |
+| **Customer** | `#customer-dashboard` | Submit projects (`create_project_request` RPC), upload private files (`project-files` bucket), approve/reject quotations, send messages, view notifications/payments, create support tickets |
+| **Developer** | `#developer-dashboard` | View assigned projects only, read requirements & files, post progress messages, upload deliverables, update status (`APPROVED` → `DEVELOPMENT` → `TESTING` → `COMPLETED`) |
+| **Admin** | `#admin-dashboard` | Full workspace overview, assign developers/managers, issue quotations, update project status, manage user roles & active status, record payments, reply to tickets |
+
+---
+
+## Project Lifecycle
+
+```text
+REQUEST_SUBMITTED ──▶ UNDER_REVIEW ──▶ REQUIREMENT_DISCUSSION ──▶ QUOTATION_SENT
+                                                                         │
+                                                                         ▼
+COMPLETED ◀── TESTING ◀── DEVELOPMENT ◀── APPROVED (Customer accepts quotation)
+```
+
+*(Admins may also transition pre-completion requests to `REJECTED` when declined.)*
 
 ---
 
 ## Tech Stack
 
-- **Frontend:** React 19, TypeScript, Vite, Tailwind CSS v4, Lucide Icons, Motion
-- **Backend:** Express (`server.ts`) running on port `3000` with Vite middleware in development
-- **Database, Auth & Storage:** Supabase (PostgreSQL, Row Level Security, Supabase Auth, Private Storage Bucket)
-- **Testing:** Node.js native test runner (`node:test` via `tsx`)
+- **Frontend:** React 19, TypeScript, Vite, Tailwind CSS v4, Lucide React, Motion
+- **Server:** Express (`server.ts`) serving both `/api/*` endpoints and Vite/static SPA assets on port `3000`
+- **Backend Services:** Supabase PostgreSQL, Supabase Auth, Supabase Storage (private bucket), PL/pgSQL RPCs & triggers
+- **Testing:** Node.js built-in test runner (`node:test`) executed via `tsx`
 
 ---
 
-## Key Features
-
-### Role-Based Workspaces & Access Control
-Authentication and role resolution are enforced server-side (`server.ts`) and via PostgreSQL Row Level Security (RLS), backed by `public.profiles`:
-
-- **Customer (`#customer-dashboard`):**
-  - Register, sign in with email or mobile number, reset password, and persist sessions across reloads.
-  - Submit multi-step project requests (`create_project_request` RPC), upload private reference files, review quotations, approve scopes, message the team, view payments/notifications, and raise support tickets.
-- **Developer (`#developer-dashboard`):**
-  - View strictly assigned projects only, review requirements and files, post build updates, upload project deliverables, and transition active project stages (`APPROVED` → `DEVELOPMENT` → `TESTING` → `COMPLETED`).
-- **Admin (`#admin-dashboard`):**
-  - Manage incoming project requests, assign managers and developers, issue quotations, update workflow statuses, record customer payments, respond to support tickets, and manage user roles and account activation status.
-
----
-
-## Project Structure
+## Repository Structure
 
 ```text
 .
-├── server.ts                          # Express API server + Vite dev/production entry point
+├── server.ts                            # Express API server & Vite/static SPA host
+├── index.html                           # Application HTML entry point
+├── package.json                         # Dependencies & npm scripts
+├── .env.example                         # Required environment variable template
 ├── src/
-│   ├── App.tsx                        # Hash/path router and role-based dashboard guards
-│   ├── context/AuthContext.tsx        # Supabase session & authoritative profile state
+│   ├── App.tsx                          # Client router & role-guarded dashboard views
+│   ├── context/AuthContext.tsx          # Supabase session lifecycle & profile hydration
 │   ├── lib/
-│   │   ├── supabase.ts                # Public Supabase client initialization
-│   │   ├── validation.ts              # Input, file, role, and workflow transition validators
-│   │   └── authDiagnostics.ts         # Dev-only session state diagnostic logger
+│   │   ├── supabase.ts                  # Browser Supabase client initialization
+│   │   ├── validation.ts                # Email, mobile, URL, file, and status validators
+│   │   └── authDiagnostics.ts           # Dev-only console session inspection utility
 │   ├── services/
-│   │   └── supabaseDataService.ts     # Supabase RPC, storage, and query helpers
-│   ├── pages/                         # Landing, Login, Register, Password Reset, Dashboards
+│   │   └── supabaseDataService.ts       # RPC calls, signed storage uploads/downloads, queries
+│   ├── pages/                           # Landing, Login, Register, Password Reset, Dashboards
 │   └── components/
-│       ├── auth/                      # Auth layout
-│       ├── common/                    # Navbar, Footer, Legal modal
-│       └── dashboard/                 # Customer, Admin, and Developer workspace views
+│       ├── auth/                        # Shared authentication layout
+│       ├── common/                      # Navbar, Footer, Legal modal
+│       └── dashboard/                   # Customer, Admin & Developer workspace modules
 ├── supabase/migrations/
-│   ├── 001_initial_schema.sql         # Core 8 tables, sequences, and triggers
-│   ├── 002_rls_policies.sql           # RLS policies, role escalation guards, RPCs
-│   ├── 003_storage_setup.sql          # Private `project-files` storage bucket & policies
-│   └── 004_admin_developer_workflow.sql # Notifications, support messages, payments & extended fields
+│   ├── 001_initial_schema.sql           # Core 8 tables, enums, sequences & triggers
+│   ├── 002_rls_policies.sql             # RLS policies, role-escalation prevention & RPCs
+│   ├── 003_storage_setup.sql            # Private `project-files` bucket & storage RLS
+│   └── 004_admin_developer_workflow.sql # Notifications, ticket threads, payments & extra fields
 ├── scripts/
-│   └── provision-admin.ts             # Env-based CLI to provision an Admin account
+│   └── provision-admin.ts               # Env-driven Admin provisioning CLI script
 └── tests/
-    └── backend_and_validation.test.ts # Validation, migration, security, and API tests
+    └── backend_and_validation.test.ts   # Unit, migration, security audit & API guard tests
 ```
 
 ---
 
 ## Getting Started
 
-### 1. Install Dependencies
+### Prerequisites
+
+- **Node.js** 20+
+- **npm** (or Bun)
+- A **Supabase** project with SQL Editor access
+
+### 1. Clone & Install
 
 ```bash
+git clone <your-repo-url>
+cd <repo-folder>
 npm install
 ```
 
-### 2. Configure Environment Variables
+### 2. Configure Environment
 
-Copy `.env.example` to `.env` and populate your Supabase credentials:
+Create a `.env` file from `.env.example` (note: `.env*` is gitignored):
 
 ```env
-# Public Supabase Client Configuration (safe for browser; protected by RLS)
+# Public client configuration (safe for browser bundle; guarded by RLS)
 VITE_SUPABASE_URL="https://your-project-ref.supabase.co"
 VITE_SUPABASE_ANON_KEY="your-supabase-anon-public-key"
 
-# Server-Side Supabase Configuration (never expose service role keys to the browser)
+# Server-only configuration (never expose service_role key to the client)
 SUPABASE_URL="https://your-project-ref.supabase.co"
 SUPABASE_ANON_KEY="your-supabase-anon-public-key"
 SUPABASE_SERVICE_ROLE_KEY="your-supabase-service-role-secret-key"
 ```
 
-### 3. Apply Supabase SQL Migrations
+### 3. Run Locally
 
-Run the migration files in `supabase/migrations/` in order using the Supabase SQL Editor (or Supabase CLI):
+```bash
+npm run dev
+```
 
-1. `001_initial_schema.sql` — Core tables (`profiles`, `projects`, `project_requirements`, `quotations`, `project_messages`, `support_tickets`, `project_files`, `project_activity`)
-2. `002_rls_policies.sql` — Row Level Security policies, signup trigger (`CUSTOMER` default), `prevent_role_escalation`, and `create_project_request` / quotation approval RPCs
-3. `003_storage_setup.sql` — Private `project-files` storage bucket (10 MB limit) and access policies
-4. `004_admin_developer_workflow.sql` — Additive workflow tables (`notifications`, `support_ticket_messages`, `payment_records`) and extended project/profile/quotation columns
-
-### 4. Provision Initial Admin Account
-
-If no `ADMIN` exists in `public.profiles`, initialize one using either:
-- **In-App First-Time Setup:** Displayed conditionally on `#login` only when zero `ADMIN` profiles exist (locks automatically with `403 Forbidden` once an Admin is created), **or**
-- **CLI Script (via environment variables):**
-  ```bash
-  ADMIN_PROVISION_EMAIL="admin@company.example" \
-  ADMIN_PROVISION_PASSWORD="your-strong-password" \
-  npx tsx scripts/provision-admin.ts
-  ```
+The app and API server run together on `http://localhost:3000`.
 
 ---
 
-## Available Scripts
+## Supabase Database & Storage Setup
 
-| Command | Description |
+Apply the SQL migrations in `supabase/migrations/` in exact numeric order via the Supabase **SQL Editor**:
+
+| Migration | Purpose |
 | --- | --- |
-| `npm run dev` | Starts Express + Vite development server on port `3000` |
-| `npm run build` | Builds the production frontend bundle into `dist/` |
-| `npm start` | Starts the Express server in production mode |
-| `npm run lint` | Runs TypeScript type checking (`tsc --noEmit`) |
-| `npx tsx --test tests/backend_and_validation.test.ts` | Runs validation, migration, security, and API endpoint tests |
+| `001_initial_schema.sql` | Creates core tables (`profiles`, `projects`, `project_requirements`, `quotations`, `project_messages`, `support_tickets`, `project_files`, `project_activity`), custom enums, and code sequences (`PRJ-`, `QT-`, `TKT-`) |
+| `002_rls_policies.sql` | Enables RLS across all 8 tables, creates `handle_new_user` (`CUSTOMER` default), `prevent_role_escalation`, `create_project_request`, and quotation approval RPCs |
+| `003_storage_setup.sql` | Creates the private `project-files` bucket (10 MB max upload) and scoped storage object policies |
+| `004_admin_developer_workflow.sql` | Adds `notifications`, `support_ticket_messages`, `payment_records`, `profiles.is_active`, extended intake/quotation columns, and assigned-developer file upload policies |
 
 ---
 
-## Security Notes
+## Admin Provisioning
 
-- `SUPABASE_SERVICE_ROLE_KEY` is strictly confined to server-side code (`server.ts` and `scripts/provision-admin.ts`) and is never bundled into `src/` or returned by `/api/public-config`.
-- Public signup always provisions the `CUSTOMER` role via PostgreSQL trigger and validates mobile uniqueness via `POST /api/auth/validate-signup-mobile`.
-- Mobile-number sign-in resolves registered numbers server-side via `POST /api/auth/login-with-mobile` and authenticates credentials directly with Supabase Auth.
-- Protected Express endpoints verify Bearer JWTs and authoritative `public.profiles.role` values on every request.
+Public signups are always assigned the `CUSTOMER` role by the database trigger. When zero `ADMIN` profiles exist in `public.profiles`, you can provision the initial Admin via either:
+
+1. **In-App First-Time Setup (`#login`):** Appears automatically only when no `ADMIN` exists in `public.profiles`, then locks permanently with `403 Forbidden` once an Admin is configured.
+2. **CLI Script (environment variables only):**
+   ```bash
+   ADMIN_PROVISION_EMAIL="admin@company.example" \
+   ADMIN_PROVISION_PASSWORD="your-strong-password" \
+   ADMIN_PROVISION_NAME="Platform Administrator" \
+   npx tsx scripts/provision-admin.ts
+   ```
+
+Subsequent role promotions (`CUSTOMER` ↔ `DEVELOPER` ↔ `ADMIN`) can be performed by an authenticated Admin from the **Admin Dashboard** (`PATCH /api/admin/users/:id/role`).
+
+---
+
+## API Endpoints
+
+<details>
+<summary><strong>Public & Auth Endpoints</strong></summary>
+
+| Method | Path | Auth | Purpose |
+| --- | --- | --- | --- |
+| `GET` | `/api/health` | Public | Health & Supabase configuration status |
+| `GET` | `/api/public-config` | Public | Safe public Supabase URL & anon key |
+| `GET` | `/api/auth/me` | Bearer JWT | Authoritative authenticated user profile & role |
+| `GET` | `/api/auth/admin-setup-status` | Public | Checks if initial Admin provisioning is needed |
+| `POST` | `/api/auth/first-time-admin-setup` | Locked after 1st Admin | One-time Admin account provisioning |
+| `POST` | `/api/auth/validate-signup-mobile` | Public | Checks mobile uniqueness prior to signup |
+| `POST` | `/api/auth/login-with-mobile` | Public | Mobile + password login verified via Supabase Auth |
+
+</details>
+
+<details>
+<summary><strong>Customer, Shared & Developer Endpoints</strong></summary>
+
+| Method | Path | Role | Purpose |
+| --- | --- | --- | --- |
+| `GET` | `/api/customer/projects` | `CUSTOMER`, `ADMIN` | List customer's projects & requirements |
+| `PATCH` | `/api/projects/:id/extended-fields` | Owner / `ADMIN` | Save extended project intake fields |
+| `GET` | `/api/notifications` | Authenticated | Fetch user notifications |
+| `PATCH` | `/api/notifications/:id/read` | Authenticated | Mark a notification as read |
+| `PATCH` | `/api/notifications/read-all` | Authenticated | Mark all notifications as read |
+| `GET` | `/api/tickets/:id/messages` | Owner / `ADMIN` | Load support ticket reply thread |
+| `POST` | `/api/tickets/:id/messages` | Owner / `ADMIN` | Post reply to a support ticket |
+| `GET` | `/api/payments` | Owner / `ADMIN` | Fetch payment records |
+| `GET` | `/api/developer/projects` | `DEVELOPER`, `ADMIN` | Fetch assigned projects |
+| `GET` | `/api/developer/workspace` | `DEVELOPER`, `ADMIN` | Load assigned project workspace data |
+| `PATCH` | `/api/developer/projects/:id/progress` | `DEVELOPER`, `ADMIN` | Update build status & progress notes |
+
+</details>
+
+<details>
+<summary><strong>Admin Endpoints (<code>ADMIN</code> Role Required)</strong></summary>
+
+| Method | Path | Purpose |
+| --- | --- | --- |
+| `GET` | `/api/admin/overview` | Aggregated users, projects, quotations, files, tickets, activity & payments |
+| `GET` | `/api/admin/projects` | List all projects with requirements |
+| `PATCH` | `/api/admin/projects/:id` | Update project status, notes & assignments |
+| `PATCH` | `/api/admin/projects/:id/assign` | Assign manager & developer |
+| `POST` | `/api/admin/quotations` | Create & issue a versioned project quotation |
+| `PATCH` | `/api/admin/users/:id/status` | Activate or deactivate a user account |
+| `PATCH` | `/api/admin/users/:id/role` | Update user role (`CUSTOMER`, `DEVELOPER`, `ADMIN`) |
+| `PATCH` | `/api/admin/tickets/:id` | Update support ticket status & post admin reply |
+| `POST` | `/api/admin/payments` | Record a customer payment entry |
+
+</details>
+
+---
+
+## Scripts & Testing
+
+| Script | Command | Description |
+| --- | --- | --- |
+| Development | `npm run dev` | Start Express + Vite dev server on port `3000` |
+| Type Check | `npm run lint` | Run `tsc --noEmit` across the project |
+| Production Build | `npm run build` | Bundle client assets into `dist/` |
+| Production Server | `npm start` | Serve built assets + API via Express |
+| Automated Tests | `npx tsx --test tests/backend_and_validation.test.ts` | Run validation, migration, security scan, and API auth tests |
+
+---
+
+## Security Architecture
+
+- **Strict Key Separation:** `SUPABASE_SERVICE_ROLE_KEY` is used exclusively on the backend (`server.ts`, `scripts/provision-admin.ts`) and verified absent from `src/` and `/api/public-config`.
+- **Database-Enforced Authorization:** Every table uses PostgreSQL RLS plus the `prevent_role_escalation` trigger, preventing privilege escalation even via direct Supabase client requests.
+- **No Client-Side Auth Bypass:** Every protected Express route verifies the Supabase Bearer JWT via `auth.getUser(token)` and checks `public.profiles.role` and `is_active` directly on the server.
+- **Private File Storage:** Project reference files and deliverables reside in a private Supabase Storage bucket (`project-files`) accessible only via short-lived signed URLs to authorized project participants and admins.
